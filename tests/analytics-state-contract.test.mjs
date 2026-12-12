@@ -18,6 +18,12 @@ const expected = {
   INTERVIEW: [1, 1, 1, 1, 0], OFFER: [1, 1, 1, 1, 1],
   HIRED: [1, 1, 1, 1, 1], REJECTED: [1, 1, 1, 0, 0],
   DISCARDED: [1, 0, 0, 0, 0], SKIP: [1, 0, 0, 0, 0],
+  // LOCAL (Lapsed state, modes/_custom.md -> "Lapsed vs Rejected"): the web's
+  // status-alias.mjs folds lapsed -> DISCARDED (upstream's alias design, also
+  // present on the pre-update branch), so a Lapsed row counts as tracked-not-
+  // applied here, while stats.mjs / the Go dashboard keep Lapsed as its own
+  // applied-no-response stage. Documented rather than silently asserted.
+  LAPSED: [1, 0, 0, 0, 0],
 };
 
 for (const state of states) {

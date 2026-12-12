@@ -72,7 +72,20 @@ The main scripts and data files career-ops uses, with what each does. AGENTS.md 
 | `role-clarity.mjs` | Zero-LLM six-point role-clarity check on posting text (supervisor/department, scope, deliverables and format, success measure, coordinating teams, delivery cadence): present / partial / missing with quoted evidence, plus a soft-verb signal; three or more missing sets `askBeforeYouCommit` and lists questions for a recruiter-question draft. Advisory only — no effect on the 1-5 score; read-only, English-only (JSON or `--summary`) |
 | `salary-gap.mjs` | Desired/advertised/actual comp gap analyzer — folds report `advertised_comp` + `data/salary-observations.tsv` (JSON or `--summary`) |
 | `scan-ats-full.mjs` | Reverse-ATS keyword-first scanner over full public ATS datasets (Greenhouse/Lever/Ashby/Workday/iCIMS/BambooHR/Paylocity/join.com/Workable) plus board seeds derived locally from tracker/scan-history URLs, filtered by portals.yml `title_filter`/`location_filter`; optional `domain_filter` gates whole boards on industry relevance before any title is tested (opt-in, #3105); checkpoints every 500 companies, `--resume` continues an interrupted sweep |
+| `scan-bandana.mjs` | Bandana.com scanner via Playwright (Next.js SPA with no public REST API); NYC geo-cluster and remote filter rendered from client state, authenticated “For You” feed optional via saved session |
+| `scan-builtinnyc.mjs` | builtinnyc.com NYC job board (aggregator) scanner; measured 2026-10-16 as the single largest tracker source |
+| `scan-cityjobs.mjs` | NYC City Jobs scanner (cityjobs.nyc.gov) via sitemap — `/jobs?q=` is disallowed by robots.txt |
 | `scan-dayforce.mjs` | Playwright browser scanner for Dayforce (Ceridian) Recruiting career sites (jobs.dayforcehcm.com — Cloudflare + NextAuth CSRF gated, no bare-HTTP-reachable API); reads `dayforce_boards` from `portals.yml` |
+| `scan-hn.mjs` | Hacker News scanner via the HN Provider API with optional AI enhancement; zero-keys by default |
+| `scan-interamt.mjs` | Playwright browser scanner for Interamt.de (German public sector portal — Apache Wicket, no REST API) |
+| `scan-local-lib.mjs` | Shared plumbing for local keyword scanners (scan-seek.mjs): filtering, deduplication, polite HTTP and run-logging |
+| `scan-mta.mjs` | Metropolitan Transportation Authority careers board (careers.mta.org); dedicated scanner because Phenom JSON endpoints return 403 |
+| `scan-nyc-smartrecruiters.mjs` | Citywide NYC SmartRecruiters tenant scanner (`jobs.smartrecruiters.com/CityOfNewYork`) — one tenant carrying every NYC agency |
+| `scan-nystate.mjs` | NY State Civil Service general-public vacancies via statejobsny.com; plain HTTPS, no browser, no key |
+| `scan-seek.mjs` | SEEK keyword scanner over the SEO path form (NZ and AU); reads inlined `window.SEEK_REDUX_DATA` |
+| `scan-teamworkonline.mjs` | TeamWork Online sports/entertainment job board scanner; measured 2026-10-17 for the eight big US sports companies already tracked |
+| `scan-topdev.mjs` | TopDev (topdev.vn) scanner via Playwright; standalone browser scanner per `providers/ADDING_A_PROVIDER.md` |
+| `scan-usajobs.mjs` | US federal jobs via the USAJobs public API; keyword-only searches return thousands of results |
 | `scan-interamt.mjs` | Playwright browser scanner for Interamt.de (German public sector portal — Apache Wicket, no REST API) |
 | `scan.mjs` | Zero-token portal scanner (Greenhouse/Ashby/Lever APIs, zero LLM cost) |
 | `set-status.mjs` | Canonical tracker-row update: `node set-status.mjs --report <report#> <State>`, or `<tracker#\|company>` as the first argument (a bare number is the tracker `#`, not the report number); `[--note] [--force]` — strict states.yml validation, report-link mismatch guard, shared lock, atomic write |

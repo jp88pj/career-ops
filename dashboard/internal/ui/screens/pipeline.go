@@ -188,6 +188,7 @@ const (
 	filterAssessment  = "assessment"
 	filterSkip        = "skip"
 	filterRejected    = "rejected"
+	filterLapsed      = "lapsed"
 	filterDiscarded   = "discarded"
 	filterTop         = "top"
 	filterOther       = "other"
@@ -211,6 +212,7 @@ func getPipelineTabs() []pipelineTab {
 		{filterTop, i18n.Current.TabTop},
 		{filterSkip, i18n.Current.TabSkip},
 		{filterRejected, i18n.Current.TabRejected},
+		{filterLapsed, i18n.Current.TabLapsed},
 		{filterDiscarded, i18n.Current.TabDiscarded},
 		{filterOther, i18n.Current.TabOther},
 	}
@@ -274,6 +276,7 @@ func getStatusPairs(currentNormalized string) []StatusPair {
 		{i18n.Current.StatusOffer, "Offer"},
 		{i18n.Current.StatusHired, "Hired"},
 		{i18n.Current.StatusRejected, "Rejected"},
+		{i18n.Current.StatusLapsed, "Lapsed"},
 		{i18n.Current.StatusDiscarded, "Discarded"},
 		{i18n.Current.StatusSkip, "Skip"},
 	}
@@ -318,7 +321,7 @@ func (m PipelineModel) currentStatusPairs() []StatusPair {
 // speculative sits just after evaluated: a gambit pitch is pre-application, so
 // it outranks nothing that has actually been sent, but it is live work and
 // belongs above skip/rejected/discarded.
-var statusGroupOrder = []string{"hired", "interview", "offer", "assessment", "responded", "applied", "evaluated", "speculative", "skip", "rejected", "discarded"}
+var statusGroupOrder = []string{"hired", "interview", "offer", "assessment", "responded", "applied", "evaluated", "speculative", "skip", "rejected", "lapsed", "discarded"}
 
 // PipelineModel implements the career pipeline dashboard screen.
 type PipelineModel struct {
@@ -387,6 +390,11 @@ type PipelineModel struct {
 	// pendingLastSkip is the URL of the last row `x` skipped in this session,
 	// which `u` puts back (pipeline_pending_skip.go). "" when there is none.
 	pendingLastSkip string
+	// pendingRankAsk is the rank the footer is asking about (`a` or `A`),
+	// waiting for `y`; pendingRanking is the rank that runs. Both are nil
+	// otherwise (pipeline_pending_rank.go).
+	pendingRankAsk *pendingRankRequest
+	pendingRanking *pendingRankRequest
 }
 
 // IsTextInputActive returns true if the search or any other text input is currently focused
@@ -457,7 +465,9 @@ func (m PipelineModel) WithReloadedData(apps []model.CareerApplication, metrics 
 	selectedReportPath := ""
 	selectedCompany := ""
 	selectedRole := ""
+	selectedApp := model.CareerApplication{}
 	if app, ok := m.CurrentApp(); ok {
+		selectedApp = app
 		selectedReportPath = app.ReportPath
 		selectedCompany = app.Company
 		selectedRole = app.Role
@@ -476,6 +486,8 @@ func (m PipelineModel) WithReloadedData(apps []model.CareerApplication, metrics 
 	reloaded.pendingSort = m.pendingSort
 	reloaded.pendingErr = m.pendingErr
 	reloaded.pendingLastSkip = m.pendingLastSkip
+	reloaded.pendingRankAsk = m.pendingRankAsk
+	reloaded.pendingRanking = m.pendingRanking
 	reloaded.viewMode = m.viewMode
 	// Preserve search state across refresh — otherwise pressing `r` silently drops a
 	// committed query and the user loses their place mid-investigation.
@@ -510,16 +522,72 @@ func (m PipelineModel) WithReloadedData(apps []model.CareerApplication, metrics 
 		return reloaded
 	}
 
-	for i, app := range reloaded.filtered {
-		if selectedReportPath != "" && app.ReportPath == selectedReportPath {
-			reloaded.cursor = i
-			reloaded.adjustScroll()
-			return reloaded
+	// Identity first, in its own pass. Company and role do not identify a row:
+	// two report-less rows for the same company and role (a leveled variant and
+	// its bare title) both match, and a status change can reorder them, so the
+	// cursor could land on the sibling. That matters beyond navigation — a retry
+	// after a partial save writes to whatever the cursor is on.
+	if selectedReportPath != "" {
+		for i, app := range reloaded.filtered {
+			if app.ReportPath == selectedReportPath {
+				reloaded.cursor = i
+				reloaded.adjustScroll()
+				return reloaded
+			}
 		}
-		if selectedReportPath == "" && app.Company == selectedCompany && app.Role == selectedRole {
-			reloaded.cursor = i
-			reloaded.adjustScroll()
-			return reloaded
+	} else if data.HasTrackerIdentity(selectedApp) {
+		// Candidates are resolved over the WHOLE reloaded tracker, never over the
+		// visible rows. A tab filter can hide a row's twin, which makes an
+		// ambiguous selector look unique, and it can hide the selected row
+		// itself, which leaves a twin as the only visible candidate. Both end
+		// with the cursor on a different opening (#7331 review).
+		sharing := 0
+		for _, app := range reloaded.apps {
+			if data.SameTrackerRow(app, selectedApp) {
+				sharing++
+			}
+		}
+		// Several rows answer to the selector, so the tracker holds a duplicate #
+		// (#1704). Company and role narrow it, still tracker-wide, and only a
+		// single survivor is restorable — two rows alike in #, company and role
+		// are indistinguishable here, so the cursor keeps its index instead.
+		narrowing := sharing > 1
+		restorable := sharing == 1
+		if narrowing {
+			narrowed := 0
+			for _, app := range reloaded.apps {
+				if data.SameTrackerRow(app, selectedApp) && app.Company == selectedCompany && app.Role == selectedRole {
+					narrowed++
+				}
+			}
+			restorable = narrowed == 1
+		}
+		if restorable {
+			for i, app := range reloaded.filtered {
+				if !data.SameTrackerRow(app, selectedApp) {
+					continue
+				}
+				if narrowing && (app.Company != selectedCompany || app.Role != selectedRole) {
+					continue
+				}
+				reloaded.cursor = i
+				reloaded.adjustScroll()
+				return reloaded
+			}
+		}
+	}
+	// Then company and role, which is all a row with neither a report link nor a
+	// usable # has — and still better than an index into a re-sorted table. A row
+	// that HAS an identity is deliberately excluded: if its own row is gone from
+	// the filtered list, a sibling sharing its company and role is a different
+	// opening, and the cursor is what a retry after a partial save writes to.
+	if selectedReportPath == "" && !data.HasTrackerIdentity(selectedApp) {
+		for i, app := range reloaded.filtered {
+			if app.Company == selectedCompany && app.Role == selectedRole {
+				reloaded.cursor = i
+				reloaded.adjustScroll()
+				return reloaded
+			}
 		}
 	}
 
@@ -551,6 +619,9 @@ func (m PipelineModel) Update(msg tea.Msg) (PipelineModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
 		m.flash = ""
+		if m.pendingRankAsk != nil {
+			return m.handleRankConfirm(msg)
+		}
 		if m.hiredStep > 0 {
 			return m.handleHiredFlow(msg)
 		}
@@ -607,6 +678,8 @@ func (m PipelineModel) Update(msg tea.Msg) (PipelineModel, tea.Cmd) {
 		return m.onQueueEvalDone(msg), nil
 	case PipelineSkipDoneMsg:
 		return m.onSkipDone(msg), nil
+	case PipelineRankDoneMsg:
+		return m.onRankDone(msg), nil
 	case pipelineStartDiscardPickerMsg:
 		// The status change that starts this flow came from a tracker tab; if
 		// the user has since moved to the Inbox, which has no tracker rows, go
@@ -2418,6 +2491,10 @@ func (m PipelineModel) renderAppLine(app model.CareerApplication, selected bool)
 			Background(m.theme.Overlay).
 			Width(inner).
 			MaxHeight(1)
+		// Every cell above ends with an ANSI reset, which would cancel the row
+		// background after the first column. Re-apply it after each reset so the
+		// whole line is highlighted.
+		line = keepBackground(line, selStyle)
 		return padStyle.MaxWidth(max(1, m.width)).MaxHeight(1).Render(selStyle.Render(line))
 	}
 	return padStyle.MaxWidth(max(1, m.width)).MaxHeight(1).Render(line)
@@ -2447,6 +2524,21 @@ func truncateToCells(s string, width int) string {
 		}
 	}
 	return ""
+}
+
+// keepBackground re-applies style's background escape after every ANSI reset
+// in s, so pre-styled cells do not cut the highlight short. It is a no-op when
+// the terminal profile emits no colour sequences.
+func keepBackground(s string, style lipgloss.Style) string {
+	const marker = "\x00"
+	rendered := style.UnsetWidth().UnsetMaxHeight().Render(marker)
+	idx := strings.Index(rendered, marker)
+	if idx <= 0 {
+		return s
+	}
+	bg := rendered[:idx]
+	const reset = "\x1b[0m"
+	return strings.ReplaceAll(s, reset, reset+bg)
 }
 
 // renderPreview renders the selected application's details within the current terminal width.
@@ -2554,7 +2646,7 @@ func (m PipelineModel) renderPreview() string {
 // plus the tracker notes holding the reason. Returns "" for apps still in play.
 func previewOutcome(app model.CareerApplication) string {
 	switch data.NormalizeStatus(app.Status) {
-	case "discarded", "skip", "rejected":
+	case "lapsed", "discarded", "skip", "rejected":
 	default:
 		return ""
 	}
@@ -2614,6 +2706,14 @@ func (m PipelineModel) renderHelp() string {
 	budget := m.width - 2
 	if budget < 1 {
 		budget = 1
+	}
+
+	if prompt := m.rankPrompt(); prompt != "" {
+		promptStyle := lipgloss.NewStyle().
+			Foreground(m.theme.Peach).
+			Background(m.theme.Surface).
+			Padding(0, 1)
+		return oneLine(m.width, promptStyle, fitPlain(budget, sanitizeFlash(prompt)))
 	}
 
 	if m.flash != "" {
@@ -2944,6 +3044,7 @@ func (m PipelineModel) statusColorMap() map[string]lipgloss.Color {
 		"speculative": m.theme.Pink,
 		"skip":        m.theme.Red,
 		"rejected":    m.theme.Subtext,
+		"lapsed":      m.theme.Subtext,
 		"discarded":   m.theme.Subtext,
 	}
 }

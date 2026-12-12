@@ -2,6 +2,14 @@
 // No filesystem access: the caller chooses the tracker and its sibling ledger.
 const RANKS = new Map([
   ['APPLIED', 1], ['RESPONDED', 2], ['REJECTED', 2],
+  // LAPSED ranks 1, alongside APPLIED, and never 2. An application was sent
+  // for it, so it belongs in everApplied's denominator; but "no employer
+  // response and no follow-up sent" is the definition of the state, so it can
+  // never count as a response. Ranking it 0 (the default for an unmapped
+  // status) would quietly remove those rows from the funnel denominator and
+  // raise the reported response rate -- a reclassification that flatters the
+  // number it was meant to correct.
+  ['LAPSED', 1],
   ['ASSESSMENT', 3], ['INTERVIEW', 4], ['OFFER', 5], ['HIRED', 6],
 ]);
 
@@ -26,12 +34,15 @@ export function parseStatusLogStages(content) {
     const observations = byNum.get(num);
     if (to === '-') {
       const dropped = observations.pop();
-      if (dropped) retracted.set(num, dropped.to);
+      if (dropped) {
+        if (!retracted.has(num)) retracted.set(num, new Set());
+        retracted.get(num).add(dropped.to.toUpperCase());
+      }
       continue;
     }
     const stale = retracted.get(num);
     retracted.delete(num);
-    const observation = { num, from: from.toUpperCase() === stale?.toUpperCase() ? '-' : from, to };
+    const observation = { num, from: stale?.has(from.toUpperCase()) ? '-' : from, to };
     const corrected = source === 'correction' ? observations.map(o => o.to).lastIndexOf(to) : -1;
     if (corrected === -1) observations.push(observation);
     else observations[corrected] = observation;

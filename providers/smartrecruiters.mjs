@@ -26,6 +26,9 @@
 //   max_pages: 60        # a 6,000-posting walk
 
 import { intInRange } from './_config-utils.mjs';
+import { employmentTypeField } from './_employment-type.mjs';
+import { workplaceField } from './_workplace-type.mjs';
+import { departmentTeamFields } from './_department-team.mjs';
 import { htmlToText } from './_html-to-text.mjs';
 import { coerceId } from './_ids.mjs';
 import { fetchJsonWithRetry, sleep } from './_http.mjs';
@@ -35,10 +38,11 @@ const ALLOWED_SMARTRECRUITERS_HOSTS = new Set(['api.smartrecruiters.com']);
 const SR_CAREERS_HOSTS = new Set(['careers.smartrecruiters.com', 'jobs.smartrecruiters.com']);
 const SR_PAGE_SIZE = 100;
 const SR_MAX_PAGES = 50;  // default cap (5000 postings @ 100/page) when the entry sets no max_pages
-// Upper bound an entry may opt in to with `max_pages` (10,000 postings). Bosch
-// alone listed 5,104 on 2026-11-10, past the default; the bound stays finite so
-// a typo can't walk a board forever.
-export const SR_HARD_MAX_PAGES = 100;
+// Upper bound an entry may opt in to with `max_pages` (30,000 postings). Bosch
+// alone listed 5,104 on 2026-11-10, past the default, and one board listed
+// 25,125 on 2026-11-18, which the API serves past offset 10,000; the bound stays
+// finite so a typo can't walk a board forever.
+export const SR_HARD_MAX_PAGES = 300;
 const SR_DETAIL_BATCH = 5;
 // A raised max_pages can mean 100 list requests to one public API host, so the
 // walk spaces its pages and retries a transient failure (429, 5xx, a dropped
@@ -57,15 +61,6 @@ export function resolveMaxPages(entry) {
   return Number.isInteger(v) && /** @type {number} */ (v) > 0
     ? Math.min(/** @type {number} */ (v), SR_HARD_MAX_PAGES)
     : SR_MAX_PAGES;
-}
-
-// NaN-safe Date.parse, as in greenhouse.mjs and ashby.mjs, but strings only:
-// Date.parse on an object whose toString is not callable throws, and one bad
-// row must not abort the whole board.
-function toEpochMs(value) {
-  if (typeof value !== 'string' || !value) return undefined;
-  const parsed = Date.parse(value);
-  return Number.isNaN(parsed) ? undefined : parsed;
 }
 
 /**
@@ -263,7 +258,7 @@ export default {
  *
  * SmartRecruiters returns:
  *   { content: [{ id, name, ref, refNumber, language: { code },
- *                 location: { fullLocation?, city?, region?, country?, remote? } }] }
+ *                 location: { fullLocation?, city?, region?, country?, remote?, hybrid? } }] }
  *
  * - requisitionId: `refNumber`, the employer's requisition id. It is stable
  *   across re-releases of one requisition (each re-release gets a new posting
@@ -274,7 +269,14 @@ export default {
  * Both keys are omitted when the payload carries no usable value.
  *
  * - location: prefer `fullLocation`; else assemble from city/region/country
- *   parts (skipping empties); append "Remote" when `location.remote` is true.
+ *   parts (skipping empties); append "Hybrid" when `location.hybrid` is true,
+ *   else "Remote" when `location.remote` is true.
+ * - workplaceType: from the same two flags, which every posting on the boards
+ *   read on 2026-11-27 carried and never set together (Freshworks, ServiceNow,
+ *   Wise, Experian, Canva, BoschGroup, Sixt, Ubisoft2): `hybrid` → hybrid,
+ *   `remote` → remote, both false → onsite. Omitted unless both flags are
+ *   booleans, so a payload missing either one stays unknown to
+ *   workplace_filter instead of being read as one type.
  * - url: `j.ref` is an `api.smartrecruiters.com/v1/companies/<slug>/postings/<id>`
  *   URL — rewrite to the public `jobs.smartrecruiters.com/<slug>/<id>-<title-slug>`.
  *   The public site has no `/postings/` segment; carrying it over yields a 404,
@@ -289,7 +291,7 @@ export default {
  * @param {any} json
  * @param {string} companyName
  * @param {string} [companySlug] Already-escaped URL.pathname segment from resolveSlug.
- * @returns {Array<{title: string, url: string, company: string, location: string, id?: string, postingId?: string, requisitionId?: string, language?: string}>}
+ * @returns {Array<{title: string, url: string, company: string, location: string, id?: string, postingId?: string, requisitionId?: string, language?: string, workplaceType?: 'remote' | 'hybrid' | 'onsite'}>}
  */
 export function parseSmartRecruitersResponse(json, companyName, companySlug) {
   // { content: [] } is an empty page. Any other envelope ({}, { error }, a bare
@@ -303,8 +305,18 @@ export function parseSmartRecruitersResponse(json, companyName, companySlug) {
   return items.flatMap(j => {
     const loc = j.location || {};
     const fullLocation = loc.fullLocation || [loc.city, loc.region, loc.country].filter(Boolean).join(', ');
-    const remote = loc.remote ? 'Remote' : '';
-    const location = [fullLocation, remote].filter(Boolean).join(', ');
+    // A hybrid posting has remote: false and hybrid: true, so reading `remote`
+    // alone showed it as onsite, and workplace_filter saw no type at all.
+    const workModel = loc.hybrid === true ? 'Hybrid' : loc.remote ? 'Remote' : '';
+    const location = [fullLocation, workModel].filter(Boolean).join(', ');
+    // Both flags must be booleans: a payload carrying only one says nothing
+    // about the other, so it stays unknown rather than being filtered as one
+    // type (remote: true alone would otherwise fail allow: [hybrid]).
+    const flagsKnown = typeof loc.remote === 'boolean' && typeof loc.hybrid === 'boolean';
+    const workplaceType = !flagsKnown ? undefined
+      : loc.hybrid ? 'hybrid'
+      : loc.remote ? 'remote'
+      : 'onsite';
     const slugified = (j.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
     let url = '';
     if (typeof j.ref === 'string') {
@@ -334,14 +346,12 @@ export function parseSmartRecruitersResponse(json, companyName, companySlug) {
     }
     const requisitionId = coerceId(j.refNumber);
     const language = coerceId(j.language?.code);
-    // releasedDate is the posting's publish time. Without it every row was
-    // undated, and the posting-age and --since filters pass an undated row.
-    const postedAt = toEpochMs(j.releasedDate);
     return [{
       title: j.name || '',
       url,
       location,
       company: companyName,
+      ...departmentTeamFields(j.department?.label),
       id: typeof j.id === 'string' || typeof j.id === 'number' ? String(j.id) : undefined,
       // The id exactly as the payload typed it, for the listing identity only:
       // a numeric id is stringified above for the detail call, but identity
@@ -349,7 +359,73 @@ export function parseSmartRecruitersResponse(json, companyName, companySlug) {
       ...(typeof j.id === 'string' ? { postingId: j.id } : {}),
       ...(requisitionId ? { requisitionId } : {}),
       ...(language ? { language } : {}),
+      ...(customFieldsOf(j)),
       ...(postedAt !== undefined ? { postedAt } : {}),
+      ...workplaceField(workplaceType),
+      // typeOfEmployment.label: "Full-time", "Part-time", "Contract", "Intern".
+      // An internship is often labelled "Full-time" with experienceLevel.id
+      // "internship" (BoschGroup, 2026-11-22: 18 of the first 100), so that
+      // level decides, as Workable's experience level does.
+      ...employmentTypeField(j.experienceLevel?.id === 'internship' ? 'Internship' : j.typeOfEmployment?.label),
     }];
   });
+}
+
+// The SmartRecruiters list payload carries a `customField` array of
+// {fieldLabel, valueLabel} pairs. On the NYC tenant it holds the fields that
+// decide whether a posting is worth reading at all:
+//
+//   Title Code                   the CIVIL SERVICE title code (56058 = Community
+//                                Coordinator) -- a posting bound to one code can
+//                                carry ANY business title, so matching on the
+//                                title alone misses most of a title family
+//   Civil Service Title Description
+//   Applicant Type               "External (NYC Careers)" vs internal-only
+//   Job Type                     Full-Time / Part-Time -- a part-time RATE
+//                                must not be annualised
+//   Posted On Date / Expire Date  the board DOES carry dates, in the list
+//   Salary Min / Salary Max      the comp band, per posting
+//   Agency / Borough
+//
+// The provider previously dropped all of it, which is why the NYC SmartRecruiters
+// scanner reported that the board has no posting date. It has dates; the
+// provider was not reading them.
+function customFieldsOf(j) {
+  const cf = j?.customField;
+  if (!Array.isArray(cf) || cf.length === 0) return {};
+  const by = new Map();
+  for (const f of cf) {
+    const label = String(f?.fieldLabel ?? '').trim().toLowerCase();
+    if (!label) continue;
+    if (!by.has(label)) by.set(label, String(f?.valueLabel ?? f?.valueId ?? '').trim());
+  }
+  const num = (label) => {
+    const v = by.get(label);
+    if (v === undefined || v === '') return undefined;
+    const n = Number(String(v).replace(/[$,\s]/g, ''));
+    return Number.isFinite(n) ? n : undefined;
+  };
+  const str = (label) => {
+    const v = by.get(label);
+    return v === undefined || v === '' ? undefined : v;
+  };
+  const out = {};
+  const put = (k, v) => { if (v !== undefined) out[k] = v; };
+  put('titleCode', str('title code'));
+  // The City's own statement of whether the seat needs an EXAM.
+  // "Non-Competitive-5" (the codes he can fill - 56057, 56058) needs none;
+  // "Competitive-1" needs one the record cannot reach. The posting page says
+  // it in the same breath: "Title Classification: No exam required document."
+  put('titleClassification', str('title classification'));
+  put('civilServiceTitle', str('civil service title description'));
+  put('applicantType', str('applicant type'));
+  put('jobType', str('job type'));
+  put('postedOn', str('posted on date'));
+  put('expireOn', str('expire date'));
+  put('salaryBand', str('salary band'));
+  put('agency', str('agency'));
+  put('borough', str('borough'));
+  put('salaryMin', num('salary min'));
+  put('salaryMax', num('salary max'));
+  return out;
 }

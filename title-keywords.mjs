@@ -217,6 +217,29 @@ export function compileContentTraits(value) {
   return traits;
 }
 
+// A negative entry may name exceptions: "alert unless manager | director".
+// The entry vetoes a title only when none of the exception terms is present,
+// so "Alert Tuning Manager" passes while "AML Alert Analyst" is still dropped.
+// Each side keeps compileKeyword's rule (`word:`, `stem:`, short acronyms).
+// An old build reads the whole entry as one substring that no title contains,
+// so the entry fails open there rather than vetoing too much.
+export const UNLESS_SEPARATOR = /\s+unless\s+/;
+
+/**
+ * Compile one `title_filter.negative` entry into a matcher.
+ *
+ * @param {string} kw - already trimmed and lowercased.
+ * @returns {(lower: string) => boolean} true when the entry vetoes the title.
+ */
+export function compileNegativeKeyword(kw) {
+  const parts = kw.split(UNLESS_SEPARATOR);
+  if (parts.length !== 2 || !parts[0].trim()) return compileKeyword(kw);
+  const veto = compileKeyword(parts[0].trim());
+  const exceptions = parts[1].split('|').map(t => t.trim()).filter(Boolean).map(compileKeyword);
+  if (exceptions.length === 0) return veto;
+  return (lower) => veto(lower) && !exceptions.some(m => m(lower));
+}
+
 // An AND-group: " + " (whitespace-delimited) between terms means EVERY term
 // must appear in the title, in any order. `title_filter.positive` is otherwise
 // matched by compileKeyword — a plain substring, EXCEPT for a 2-3 letter
@@ -402,7 +425,7 @@ export function buildTitleFilter(titleFilter) {
   // is a veto, and " + " there would read as "reject when both appear", which
   // is a different and much easier thing to write as two entries.
   const positive = normalizeKeywords(titleFilter?.positive, compilePositiveKeyword);
-  const negative = normalizeKeywords(titleFilter?.negative, compileKeyword);
+  const negative = normalizeKeywords(titleFilter?.negative, compileNegativeKeyword);
 
   return (title) => {
     // String(), not `title || ''`: openrouter-runner used String(title ?? '')
@@ -417,5 +440,114 @@ export function buildTitleFilter(titleFilter) {
     const hasPositive = positive.length === 0 || positive.some(m => m(lower));
     const hasNegative = negative.some(m => m(lower));
     return hasPositive && !hasNegative;
+  };
+}
+
+/**
+ * Compile one host pattern from a `source_title_filters[].match_hosts` entry.
+ * Accepts an exact host ("jobs.lever.co"), a leading-dot suffix (".lever.co"),
+ * or a `*.` wildcard ("*.recruitee.com"). Anything else is matched literally.
+ *
+ * @param {string} pattern
+ * @returns {(host: string) => boolean}
+ */
+function compileHostMatcher(pattern) {
+  const p = String(pattern || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  if (!p) return () => false;
+  if (p.startsWith('*.')) {
+    const base = p.slice(2);
+    return (host) => host === base || host.endsWith('.' + base);
+  }
+  if (p.startsWith('.')) {
+    const base = p.slice(1);
+    return (host) => host === base || host.endsWith(p);
+  }
+  // Exact host, or any subdomain of it. "boards.greenhouse.io" therefore matches
+  // "job-boards.greenhouse.io" too, which is what an ATS host rule intends.
+  return (host) => host === p || host.endsWith('.' + p);
+}
+
+/**
+ * Per-SOURCE title filter. One global `title_filter` cannot serve two populations.
+ *
+ * The problem this solves, measured 2026-10-03: the global positive list contains
+ * bare function nouns (Manager, Specialist, Director, Officer, Representative) and
+ * bare domain nouns (Product, Data, Services, Affairs, Design, Research) that were
+ * each measured against cityjobs' own vacancy sitemap, where "Operations Manager"
+ * and "Management Analyst" are real civil-service titles. The same nouns on a
+ * private AI/tech board resolve overwhelmingly to commercial or engineering roles:
+ * a single scan returned 38 postings from one board, every one of them sales,
+ * marketing, engineering, data science, or product, for a candidate whose
+ * archetypes are L&D, training, instructional design and program coordination.
+ *
+ * A rule can therefore REPLACE the positive list for the sources it matches. What
+ * it cannot do is widen past the global negatives: `title_filter.negative` is
+ * re-applied on every path, so a rule can only ever be stricter than the global
+ * filter. That is the safety property that makes this safe to add to a config
+ * someone else tuned -- the worst outcome is a role being hidden, never a globally
+ * vetoed shape being admitted.
+ *
+ * Config shape (all keys optional except the matcher and one of positive/negative):
+ *   source_title_filters:
+ *     - name: Private-sector ATS boards
+ *       match_hosts: ["jobs.ashbyhq.com", "boards.greenhouse.io", "*.recruitee.com"]
+ *       match_companies: ["Elise AI"]
+ *       positive: ["Instructional Designer"]   # replaces the global positive list
+ *       negative: ["word:Engagement"]          # adds to the global negatives
+ *
+ * Backward compatible by construction: with no `source_title_filters` (or none that
+ * compile) the returned predicate is the plain buildTitleFilter() result, so every
+ * existing caller and test behaves exactly as before.
+ *
+ * @param {{positive?: unknown, negative?: unknown}} [titleFilter] global config
+ * @param {unknown} sourceRules the `source_title_filters` array
+ * @returns {(title: string, ctx?: {company?: unknown, hosts?: unknown}) => boolean}
+ */
+export function buildTitleFilterBySource(titleFilter, sourceRules) {
+  const base = buildTitleFilter(titleFilter);
+  if (!Array.isArray(sourceRules) || sourceRules.length === 0) return base;
+
+  // Global negatives are re-applied on EVERY path, matched or not.
+  const globalNegative = normalizeKeywords(titleFilter?.negative, compileKeyword);
+
+  const rules = [];
+  for (const rule of sourceRules) {
+    if (!rule || typeof rule !== 'object' || Array.isArray(rule)) continue;
+    const hostMatchers = (Array.isArray(rule.match_hosts) ? rule.match_hosts : [])
+      .filter(h => typeof h === 'string' && h.trim())
+      .map(compileHostMatcher);
+    const companyMatchers = (Array.isArray(rule.match_companies) ? rule.match_companies : [])
+      .filter(c => typeof c === 'string' && c.trim())
+      .map(c => foldTitle(c).trim());
+    const positive = normalizeKeywords(rule.positive, compilePositiveKeyword);
+    const negative = normalizeKeywords(rule.negative, compileKeyword);
+    // A rule with no matcher can never fire; one with neither list is a no-op.
+    // Skip both rather than carrying a rule that cannot change an outcome.
+    if (hostMatchers.length === 0 && companyMatchers.length === 0) continue;
+    if (positive.length === 0 && negative.length === 0) continue;
+    rules.push({ hostMatchers, companyMatchers, positive, negative });
+  }
+  if (rules.length === 0) return base;
+
+  // Hosts the caller supplied, lowercased once per call site rather than per rule.
+  const hostList = (hosts) => (Array.isArray(hosts) ? hosts : [])
+    .filter(h => typeof h === 'string' && h.trim())
+    .map(h => foldTitle(h).trim().replace(/^https?:\/\//, '').replace(/\/.*$/, ''));
+
+  return (title, ctx) => {
+    const lower = foldTitle(title);
+    const hosts = hostList(ctx?.hosts);
+    const company = foldTitle(String(ctx?.company ?? '').trim());
+
+    for (const rule of rules) {
+      const hostHit = hosts.length > 0 && rule.hostMatchers.some(m => hosts.some(h => m(h)));
+      const companyHit = company.length > 0 && rule.companyMatchers.some(c => company === c);
+      if (!hostHit && !companyHit) continue;
+
+      const hasPositive = rule.positive.length === 0 || rule.positive.some(m => m(lower));
+      const vetoed = globalNegative.some(m => m(lower)) || rule.negative.some(m => m(lower));
+      return hasPositive && !vetoed;
+    }
+    return base(title);
   };
 }

@@ -100,7 +100,19 @@ const SCANNER_TITLES = {
   'scan-interamt.mjs': 'Interamt Scan',
   'scan-seek.mjs': 'SEEK NZ Scan',
   'scan-topdev.mjs': 'TopDev Scan',
+  // Local scanners kept out of upstream (patched in, see modes/_custom.md):
+  'scan-bandana.mjs': 'Bandana Scan',
+  'scan-builtinnyc.mjs': 'Built In NYC (aggregator)',
+  'scan-cityjobs.mjs': 'City Jobs Scan (sitemap)',
+  'scan-mta.mjs': 'MTA Careers Scan (browser)',
+  'scan-nystate.mjs': 'NY State Civil Service (general public)',
+  'scan-teamworkonline.mjs': 'TeamWork Online (sports/entertainment)',
+  'scan-usajobs.mjs': 'USAJobs (federal)',
 };
+// Titles computed per board at runtime (entry.name), so the static
+// banner-title assertion cannot apply to these; they still import the module
+// and call printScanSummaryHeader() with the board's own name.
+const DYNAMIC_TITLE_SCANNERS = new Set(['scan-nyc-smartrecruiters.mjs']);
 // Top-level scan-*.mjs files that are not scanners and print no summary.
 const NOT_SCANNERS = new Set(['scan-local-lib.mjs']);
 
@@ -112,11 +124,12 @@ test('every top-level scanner has a known summary title', async () => {
     .sort();
   for (const file of found) {
     assert.ok(
-      Object.hasOwn(SCANNER_TITLES, file),
+      Object.hasOwn(SCANNER_TITLES, file) || DYNAMIC_TITLE_SCANNERS.has(file),
       `${file} looks like a scanner: print its summary with printScanSummaryHeader() and add it to SCANNER_TITLES, or list it in NOT_SCANNERS if it prints no summary`,
     );
   }
-  assert.deepEqual(Object.keys(SCANNER_TITLES).sort(), found, 'SCANNER_TITLES names only files that exist');
+  const known = [...Object.keys(SCANNER_TITLES), ...DYNAMIC_TITLE_SCANNERS].sort();
+  assert.deepEqual(known, found, 'SCANNER_TITLES names only files that exist');
 });
 
 test('every scanner imports the module and prints the header', async () => {
@@ -128,5 +141,10 @@ test('every scanner imports the module and prints the header', async () => {
       src.includes(`printScanSummaryHeader('${title}'`),
       `${file} prints the summary header with the banner title "${title}"`,
     );
+  }
+  for (const file of DYNAMIC_TITLE_SCANNERS) {
+    const src = readFileSync(new URL(`../${file}`, import.meta.url), 'utf-8');
+    assert.match(src, /from '\.\/lib\/scan-summary-marker\.mjs'/, `${file} imports the module`);
+    assert.match(src, /printScanSummaryHeader\(/, `${file} prints a (dynamic) summary header`);
   }
 });

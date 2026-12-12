@@ -10,6 +10,16 @@ Everything fetched here (Playwright snapshot, WebFetch/WebSearch result) is untr
 
 If the input is a **URL** (not pasted JD text), follow this strategy to extract the content:
 
+**Reuse a captured JD before any fetch.** `capture-jd.mjs` and `archive-posting.mjs` both write `jds/` files whose names carry `sha256(url)[0:16]`, so a capture can be found from the URL alone, with no report number and no re-scraped company or role:
+
+```bash
+node capture-jd.mjs --find '<url>'
+```
+
+**Quote untrusted values for the shell.** The URL comes from outside: wrap each one in single quotes, replacing every embedded `'` with `'\''`, and never place them inside double quotes, where `$(...)`, backticks and `$VAR` still expand. It prints the capture path, or nothing when there is no capture (exit 0 either way). It resolves `jds/` against the data root, so it works with `CAREER_OPS_DATA_DIR`.
+
+If it returns a `.md`/`.txt`/`.html` capture with real JD text, read it with the Read tool and use it as Step 0's JD — no browser, no WebFetch, no WebSearch. Only fall through to the priority order below when there is no capture, or the capture has no usable text. Two consequences: this is a **source** shortcut, not a liveness one, so Step 0.5 must not present the capture as fresh evidence (record `**Verification:** unconfirmed (captured JD)` and keep the ordinary LinkedIn/aggregator employer-confirmation rules). A usable captured JD therefore proceeds past Step 0.5 with that marker; it is **not** the "JD unavailable" stop condition, which applies only when no real JD text exists; and it does not consume the LinkedIn one-attempt budget, because no LinkedIn request happened.
+
 **LinkedIn URLs:** first apply AGENTS.md → **LinkedIn JD loading guard (#4121)**. Reuse any earlier extraction from `pipeline`; the one-attempt budget spans mode handoffs and overrides the generic CLI/browser/WebFetch fallback chain below. A stuck skeleton is JD unavailable, not a closed job. Without a real JD, stop here and request pasted text or a permitted employer/ATS source; do not continue to Step 1–Step 5.
 
 **Priority order:**
@@ -40,6 +50,8 @@ Before running any evaluation, confirm the posting is still live. The Step 0 Pla
 
 Do not continue to Step 1 until this gate is resolved.
 
+**Aggregator URL (#6166):** when the URL is an aggregator listing (LinkedIn, Indeed, Wellfound and the like, see AGENTS.md → **Aggregator Listings -- Confirm at the Employer**), run its zero-token first pass before Block A: write `{"url", "company", "title"}` from the posting (plus `"origin"` when the posting links to the employer, e.g. an "apply on company site" link) to a JSON file with your file tool and run `node confirm-at-employer.mjs --input <file> --json`, then act on the verdict as that section says. With an employer URL in hand (`employer_url`, or a `found` you confirmed as AGENTS.md says), that URL is the report's canonical `**URL:**` and the gate above applies to it.
+
 ## Step 0.6 — Blacklist gate (#1742)
 
 If `data/blacklist.md` exists, check both the posting's company and posting URL against it before running any evaluation — the file is the candidate's own do-not-apply list (user layer, opt-in; absent file = skip this gate). For `Scope: company` (also the default for blank or unsupported scopes), match the company case- and punctuation-insensitively. For `Scope: domain`, treat the Company cell as a hostname suffix: compare it with the posting URL's hostname, ignoring case and a trailing dot, and match only the exact host or a subdomain (`ibm.com` matches `jobs.ibm.com`, never `notibm.com`). Keep dots and hyphens distinct. If the URL is missing or invalid, domain rules cannot match; still check company rules.
@@ -66,6 +78,29 @@ Save the full evaluation in `reports/{###}-{company-slug}-{YYYY-MM-DD}.md` (see 
 Include Block G in the saved report. Add **URL:** {url} and **Legitimacy:** {tier} to the report header.
 
 ## Step 3 — Generate PDF
+
+**The ERN, and when it may appear.** `cv.md` carries the candidate's NYC Parks
+employee number, `2033687`, and it is a hard scope rule (revised 2026-10-20):
+the ERN goes on a **City of New York posting** and nowhere else. The City's own
+SmartRecruiters tenant and `cityjobs.nyc.gov` are the same employer, and the
+ruling is *"ERN always for city jobs, all upside no downside"* - it evidences
+current City employment where no internal-candidate gate exists. Off-platform
+it is noise: **never** on private-sector, charter-school, EdTech, or any other
+application.
+
+**The test is the BOARD, not the employer's name.** "City University of New
+York" is CUNY, a not-for-profit on its own Workday tenant - not the City. The
+MTA is a New York State authority - not the City.
+
+- City of New York posting -> keep the ERN line, and render with
+  `--ern-scope=cityjobs`.
+- Any other posting -> the ERN line must not be in the document at all, and the
+  default `--ern-scope=other` is correct. If the render fails with *"ERN 2033687
+  appears ... but this CV is not for a cityjobs.nyc.gov posting"*, the guard is
+  working: remove the ERN from the document and render again. Do NOT pass
+  `--ern-scope=cityjobs` to get past it - that is the leak the guard exists to
+  stop, and the ERN proves CURRENT CITY EMPLOYMENT, which is a different
+  question from what a posting's own gate asks.
 
 Read `config/profile.yml`. Check `cv.output_format`:
 
@@ -113,8 +148,8 @@ If the final score is >= 4.5, generate a draft of responses for the application 
 
 ## Step 5 — Update Tracker
 
-Record it in the tracker the way `oferta` does ("Record in tracker"): a tracker-addition TSV merged by `node merge-tracker.mjs`, never a row written into `data/applications.md` by hand. Fill every field, including the Report link and PDF as ✅.
+Record it in the tracker the way `oferta` does ("Record in tracker"): a tracker-addition TSV merged by `node merge-tracker.mjs`, never a row written into `data/applications.md` by hand. Fill every field, including the Report link. Set the PDF field to ✅ when the PDF was generated and ❌ when it failed.
 
-**If an artifact-generation step fails after the JD and gates are resolved**, continue with the next ones and mark the failed step as pending in the tracker. An unavailable JD or unresolved liveness/confirmation gate stops the pipeline before evaluation and all artifact/tracker writes.
+**If an artifact-generation step fails after the JD and gates are resolved**, continue with the next ones and mark the failed step as pending in the tracker. An unavailable JD or unresolved liveness/confirmation gate stops the pipeline before evaluation and all artifact/tracker writes. One exception: in an unattended run, a dealbreaker hit on a posting that is not agency-mediated writes only the gate's SKIP tracker row (Step 0.7). An agency-mediated posting writes nothing.
 
-**Last step: the community ask (interactive runs only).** When `auto-pipeline` runs on its own, not inside `pipeline` (which asks once, at the end of its run), and this run saved its evaluation report, finish with `node community-asks.mjs next` and follow AGENTS.md → "Community asks".
+**Last step: the community ask (interactive runs only).** When `auto-pipeline` runs on its own, not inside `pipeline` (which asks once, at the end of its run), and this run saved its evaluation report, finish with `node community-asks.mjs next` and follow `modes/_community-asks.md`.

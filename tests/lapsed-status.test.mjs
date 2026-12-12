@@ -33,12 +33,18 @@ function run(root, script, args) {
   });
 }
 
-test('normalize-statuses --dry-run maps Lapsed to Discarded and leaves the file', (t) => {
+// LOCAL (Lapsed state, modes/_custom.md -> "Lapsed vs Rejected"): Lapsed is
+// canonical in templates/states.yml (user-approved 2026-10-17), so a Lapsed row
+// is already normalized and is NEVER rewritten to Discarded. Upstream's original
+// assertion here encoded upstream's lapsed -> Discarded alias, which the local
+// state overrides; the row still must not be flagged unknown or touched.
+test('normalize-statuses --dry-run leaves a canonical Lapsed row untouched', (t) => {
   const root = trackerRoot(t);
   const file = join(root, 'data', 'applications.md');
   const result = run(root, 'normalize-statuses.mjs', ['--dry-run']);
   assert.equal(result.status, 0, describeSpawn(result));
-  assert.match(result.stdout, /#7: "Lapsed" → "Discarded"/);
+  assert.match(result.stdout, /0 statuses normalized/);
+  assert.doesNotMatch(result.stdout, /"Lapsed" → "Discarded"/);
   assert.doesNotMatch(result.stdout, /unknown statuses/);
   assert.equal(readFileSync(file, 'utf8'), TRACKER);
 });
@@ -54,5 +60,6 @@ test('tracker sync --check does not index Lapsed as Evaluated', (t) => {
   assert.equal(sync.status, 0, describeSpawn(sync));
   const query = run(root, 'tracker.mjs', ['query', '--id', '7', '--json']);
   assert.equal(query.status, 0, describeSpawn(query));
-  assert.equal(JSON.parse(query.stdout)[0].status, 'Discarded');
+  // LOCAL: indexed as the canonical state it is, not folded into Discarded.
+  assert.equal(JSON.parse(query.stdout)[0].status, 'Lapsed');
 });

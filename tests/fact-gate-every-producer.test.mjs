@@ -30,7 +30,7 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
 // A step that builds or writes a CV. `--preview` and `--test` produce nothing
 // to send.
-const PRODUCER_RE = /node (?:build-cv-html|build-cv-latex|patch-latex-content)\.mjs (?!--preview|--test)|Write to `output\/cv-/;
+const PRODUCER_RE = /node (?:build-cv-html|build-cv-latex|patch-latex-content)\.mjs (?!--preview|--test)|Write to `output\/(?:cv-|\{cv-stem\})/;
 // The gate itself, or a renderer that runs it before writing its output.
 const GATE_RE = /node (?:verify-cv-facts|generate-pdf|generate-latex)\.mjs/;
 // Renderers that run the gate in code. Asserted below, so this list cannot
@@ -55,6 +55,7 @@ test('every mode that builds or writes a CV runs the fact gate', () => {
 // document, each with the reason.
 const NOT_CANDIDATE_DOCUMENTS = new Map([
   ['archive-posting.mjs', 'archives a job posting the candidate is reading, not a document they send'],
+  ['build-cv-docx.mjs', 'renders a .docx for ATS parsers; its only page.pdf() mention is a comment about why docx exists'],
   ['img-to-pdf.mjs', 'converts images the user supplies, and writes no text of its own'],
   ['install-latex-engine.mjs', 'installs tectonic; it renders nothing'],
   ['test-all.mjs', 'the test runner'],

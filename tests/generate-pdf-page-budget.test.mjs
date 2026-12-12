@@ -66,9 +66,16 @@ copyFileSync(join(ROOT, 'path-resolver.mjs'), join(sandbox, 'path-resolver.mjs')
 mkdirSync(join(sandbox, 'lib'), { recursive: true });
 copyFileSync(join(ROOT, 'lib', 'is-main-module.mjs'), join(sandbox, 'lib', 'is-main-module.mjs'));
 copyFileSync(join(ROOT, 'lib', 'page-format.mjs'), join(sandbox, 'lib', 'page-format.mjs'));
+// lib/cv-section-aliases.mjs holds the section-title table generate-pdf.mjs imports.
+copyFileSync(join(ROOT, 'lib', 'cv-section-aliases.mjs'), join(sandbox, 'lib', 'cv-section-aliases.mjs'));
 copyFileSync(join(ROOT, 'lib', 'browser-launch.mjs'), join(sandbox, 'lib', 'browser-launch.mjs'));
 // pipeline-lock.mjs runs the shared lock protocol from lib/dir-lock.mjs (#5358).
 copyFileSync(join(ROOT, 'lib', 'dir-lock.mjs'), join(sandbox, 'lib', 'dir-lock.mjs'));
+// tracker-utils.mjs imports its rename retry from lib/rename-retry.mjs.
+copyFileSync(join(ROOT, 'lib', 'rename-retry.mjs'), join(sandbox, 'lib', 'rename-retry.mjs'));
+// ...and resolves the lock path through lib/lock-path.mjs, which it imports
+// itself, so the sandbox needs that module for the same reason.
+copyFileSync(join(ROOT, 'lib', 'lock-path.mjs'), join(sandbox, 'lib', 'lock-path.mjs'));
 copyFileSync(join(ROOT, 'lib', 'yaml-document.mjs'), join(sandbox, 'lib', 'yaml-document.mjs'));
 // generate-pdf.mjs dates its PDF index row with lib/local-today.mjs.
 copyFileSync(join(ROOT, 'lib', 'local-today.mjs'), join(sandbox, 'lib', 'local-today.mjs'));
@@ -252,13 +259,35 @@ try {
     fail('an accepted page budget changed the rendered PDF instead of acting only as a post-render decision');
   }
 
+  // The DEFAULT budget was relaxed from 2 pages to 3 on 2026-10-21 (the user
+  // ruled "page lengths can be relaxed"), so a three-page CV is now inside the
+  // budget and must render WITHOUT an overflow warning. The overflow machinery
+  // itself is still covered below, against an EXPLICIT budget.
+  const defaultWithinBudgetPdf = join(sandbox, 'default-within-budget.pdf');
+  const defaultWithinBudget = runPdf([defaultOverflowInput, defaultWithinBudgetPdf]);
+  if (
+    defaultWithinBudget.status === 0 &&
+    existsSync(defaultWithinBudgetPdf) &&
+    countPages(defaultWithinBudgetPdf) === 3 &&
+    defaultWithinBudget.output.includes('Page budget: 3') &&
+    !defaultWithinBudget.output.includes('⚠️') &&
+    !defaultWithinBudget.output.includes('CV is 3 pages') &&
+    defaultWithinBudget.output.includes('✅ PDF generated')
+  ) {
+    pass('the default page budget is 3 pages and a three-page CV passes without an overflow warning');
+  } else {
+    fail(`the default page budget regressed: ${defaultWithinBudget.output.trim()}`);
+  }
+
   // #6377: a warn-only overflow still exits 0, but the output path only ever
-  // holds a PDF inside the budget. The render goes to a sibling draft, is not
-  // logged as generated and is not indexed, so the dashboard never opens it.
+  // holds a PDF inside the budget. It runs against an EXPLICIT --max-pages=2,
+  // because the default now accepts three pages. The render goes to a sibling
+  // draft, is not logged as generated and is not indexed, so the dashboard
+  // never opens it.
   const defaultOverflowPdf = join(sandbox, 'default-overflow.pdf');
   const defaultOverflowDraft = join(sandbox, 'default-overflow.overflow.pdf');
   const manifestBeforeDefaultOverflow = readFileSync(manifest, 'utf-8');
-  const defaultOverflow = runPdf([defaultOverflowInput, defaultOverflowPdf]);
+  const defaultOverflow = runPdf([defaultOverflowInput, defaultOverflowPdf, '--max-pages=2']);
   if (
     defaultOverflow.status === 0 &&
     !existsSync(defaultOverflowPdf) &&
@@ -276,9 +305,9 @@ try {
     !manifestHasPdf(defaultOverflowDraft) &&
     readFileSync(manifest, 'utf-8') === manifestBeforeDefaultOverflow
   ) {
-    pass('generate-pdf warns on a default overflow, keeps it as a draft and never writes or indexes the output path');
+    pass('generate-pdf warns on an explicit page-budget overflow, keeps it as a draft and never writes or indexes the output path');
   } else {
-    fail(`generate-pdf default page budget regressed: ${defaultOverflow.output.trim()}`);
+    fail(`generate-pdf overflow draft regressed: ${defaultOverflow.output.trim()}`);
   }
 
   // The same over an existing PDF: a warn-only re-render that runs over keeps
@@ -441,7 +470,7 @@ try {
     withProfile('cover-untouched', '  max_pages: 1\n  strict_pages: true\n'));
   if (
     coverLetter.status === 0 &&
-    coverLetter.output.includes('📐 Page budget: 2 (warning only)\n') &&
+    coverLetter.output.includes('📐 Page budget: 3 (warning only)\n') &&
     existsSync(coverLetterPdf)
   ) {
     pass('cv.max_pages / cv.strict_pages leave a cover letter on the default budget');
