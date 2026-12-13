@@ -59,6 +59,11 @@ const STATUS_RANK = {
   // Evaluated must not outrank Rejected. A higher score used to promote a
   // rejection to Evaluated, or delete the rejected row, on a title match.
   'rejected': 2,
+  // LOCAL (Lapsed state, modes/_custom.md -> "Lapsed vs Rejected"): a terminal
+  // outcome record, so it bands with Rejected. Rank 0 is the rank of a row this
+  // script may delete — unranked, Lapsed rows were silently deletable and their
+  // status overwritable by any same-report sibling.
+  'lapsed': 2,
   'evaluated': 2,
   // A pitch that went out outranks a report that is still only evaluated, so a
   // later evaluation of the same role cannot demote it. Below Applied: nothing
@@ -134,15 +139,17 @@ function isAdvancedStatus(status) {
 }
 
 /**
- * A rejection is kept beside an exact-title sibling unless both rows are the
- * same report. Title match alone is not identity, and Evaluated is not a
- * later status than Rejected.
+ * A terminal outcome record — a rejection, or a lapsed application whose
+ * window elapsed without a response — is kept beside an exact-title sibling
+ * unless both rows are the same report. Title match alone is not identity,
+ * and Evaluated is not a later status than Rejected or Lapsed.
  *
  * @param {string} status
  * @returns {boolean}
  */
-function isRejectedStatus(status) {
-  return resolveCanonicalStateId(status, CANONICAL_STATES) === 'rejected';
+function isOutcomeStatus(status) {
+  const id = resolveCanonicalStateId(status, CANONICAL_STATES);
+  return id === 'rejected' || id === 'lapsed';
 }
 
 /**
@@ -376,12 +383,12 @@ function roleMatch(a, b) {
   // because a higher-scored exact-title sibling exists would lose status,
   // report, and notes. Keep both unless the rows point to the exact same
   // report identity.
-  if (isAdvancedStatus(a.status) || isAdvancedStatus(b.status) || isRejectedStatus(a.status) || isRejectedStatus(b.status)) {
+  if (isAdvancedStatus(a.status) || isAdvancedStatus(b.status) || isOutcomeStatus(a.status) || isOutcomeStatus(b.status)) {
     const key = pairKey(a, b);
     if (!protectedTitlePairs.has(key)) {
       protectedTitlePairs.add(key);
-      const why = isRejectedStatus(a.status) || isRejectedStatus(b.status)
-        ? 'a rejection is kept unless the report is the same'
+      const why = isOutcomeStatus(a.status) || isOutcomeStatus(b.status)
+        ? 'a rejection or lapsed record is kept unless the report is the same'
         : 'advanced status requires exact report identity';
       console.warn(`⚠️  Keep #${a.num} and #${b.num}: exact-title match but ${why}`);
     }
@@ -594,12 +601,13 @@ for (const [company, companyEntries] of groups) {
     let bestStatus = keeper.status;
     for (let k = 1; k < cluster.length; k++) {
       const rank = statusRank(cluster[k].status);
-      // Rejected and Evaluated share a rank. The higher score must not leave
-      // the surviving same-report row as Evaluated.
-      const rejectionWins = rank === bestStatusRank
-        && isRejectedStatus(cluster[k].status)
-        && !isRejectedStatus(bestStatus);
-      if (rank > bestStatusRank || rejectionWins) {
+      // Rejected, Lapsed and Evaluated share a rank. The higher score must not
+      // leave the surviving same-report row as Evaluated when an outcome
+      // record exists for the same report.
+      const outcomeWins = rank === bestStatusRank
+        && isOutcomeStatus(cluster[k].status)
+        && !isOutcomeStatus(bestStatus);
+      if (rank > bestStatusRank || outcomeWins) {
         bestStatusRank = rank;
         bestStatus = cluster[k].status;
       }

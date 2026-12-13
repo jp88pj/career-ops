@@ -1210,7 +1210,10 @@ export function applyInviteStatus(appNumber, signals = {}, options = {}) {
   return applyStatusUpdate(appNumber, 'Interview', { ...options, note });
 }
 
-const CLOSED_STATUSES = new Set(['rejected', 'discarded', 'skip']);
+// LOCAL (Lapsed state, modes/_custom.md -> "Lapsed vs Rejected"): Lapsed is
+// terminal in states.yml, so it is closed like the rest and an incoming email
+// must not reopen it without an explicit --id.
+const CLOSED_STATUSES = new Set(['rejected', 'discarded', 'skip', 'lapsed']);
 
 /**
  * Decide which (if any) candidate `--apply` should act on, given an
@@ -1225,7 +1228,7 @@ const CLOSED_STATUSES = new Set(['rejected', 'discarded', 'skip']);
  *     rejection phrase (`phraseStrength === 'strong'`).
  *   - For invite: requires exact company match (`nameScore === 1`) AND strong
  *     invite phrase (`phraseStrength === 'strong'`) AND an actionable (non-closed)
- *     status — closed rows (`Rejected`, `Discarded`, `Skip`) must not be reopened
+ *     status — closed rows (`Rejected`, `Discarded`, `Skip`, `Lapsed`) must not be reopened
  *     automatically, requiring an explicit `--id` override (#5016).
  *
  * A sole candidate that clears "one row matched" but not these confidence bars

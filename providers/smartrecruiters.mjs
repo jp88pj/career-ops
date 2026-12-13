@@ -63,6 +63,15 @@ export function resolveMaxPages(entry) {
     : SR_MAX_PAGES;
 }
 
+// NaN-safe Date.parse, as in greenhouse.mjs and ashby.mjs, but strings only:
+// Date.parse on an object whose toString is not callable throws, and one bad
+// row must not abort the whole board.
+function toEpochMs(value) {
+  if (typeof value !== 'string' || !value) return undefined;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? undefined : parsed;
+}
+
 /**
  * @param {any} entry
  * @returns {{ fetchDetails: boolean, detailLimit: number }}
@@ -346,6 +355,9 @@ export function parseSmartRecruitersResponse(json, companyName, companySlug) {
     }
     const requisitionId = coerceId(j.refNumber);
     const language = coerceId(j.language?.code);
+    // releasedDate is the posting's publish time. Without it every row was
+    // undated, and the posting-age and --since filters pass an undated row.
+    const postedAt = toEpochMs(j.releasedDate);
     return [{
       title: j.name || '',
       url,

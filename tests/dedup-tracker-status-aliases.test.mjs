@@ -120,9 +120,12 @@ ok('a bold alias with a trailing date ("**Entrevista** 2026-06-01") is still rea
 // decides which side of the line it is on.
 // Rejected is not in motion, and a title match still keeps it. Evaluated must
 // not delete that row or replace the rejection.
+// LOCAL (Lapsed state, modes/_custom.md -> "Lapsed vs Rejected"): Lapsed is a
+// terminal outcome record like Rejected — not in motion, and a title match does
+// not delete it (dedup-tracker.mjs isOutcomeStatus bands it with Rejected).
 const IN_MOTION = ['applied', 'responded', 'assessment', 'interview', 'offer', 'hired'];
-const KEPT_ON_TITLE = ['rejected'];
-const NOT_IN_MOTION = ['evaluated', 'speculative', 'rejected', 'discarded', 'skip'];
+const KEPT_ON_TITLE = ['rejected', 'lapsed'];
+const NOT_IN_MOTION = ['evaluated', 'speculative', 'rejected', 'lapsed', 'discarded', 'skip'];
 
 const { loadCanonicalStates } = await import(pathToFileURL(join(ROOT, 'tracker-utils.mjs')).href);
 const states = loadCanonicalStates(join(ROOT, 'templates', 'states.yml'));

@@ -35,9 +35,9 @@ import { getCareerOpsRoot, resolveTrackerPath } from './path-resolver.mjs';
 import {
   looksLikeScoreCell, isSeparatorRow, isHeaderRow, resolveColumns,
   normalizeTextKey, normalizeVia, unwrapReportUrlToken, parseMarkdownLinks,
-  extractReqNumber, extractCellUrl,
+  extractReqNumber, extractCellUrl, isUnsetUrlCell,
 } from './tracker-parse.mjs';
-import { CONTROL_CHARS, findDeadReportLink, trackerLinkDirsFor, corporateFormTokensMatch, MIN_STEM_CHARS } from './tracker-utils.mjs';
+import { CONTROL_CHARS, findDeadReportLink, trackerLinkDirsFor, corporateFormTokensMatch, MIN_STEM_CHARS, containedReportFile, reportUrlToken, resolveWorkspaceRoot } from './tracker-utils.mjs';
 import { normalizeUrl, postingUrlRelation, isAggregatorUrl, aggregatorPostingId } from './url-key.mjs';
 import { checkTrackerSync } from './tracker-sync-check.mjs';
 import { normalizeStatus } from './followup-cadence.mjs';
@@ -206,14 +206,35 @@ if (badStatuses === 0) ok('All statuses are canonical');
 function postingUrlOf(entry) {
   return extractCellUrl(entry.url || '');
 }
+// A row's posting URL is its URL cell, OR else its report's **URL:** header:
+// the default nine-column tracker has no URL cell, so the report is the only
+// place that URL lives. The same fallback merge-tracker and dedup-tracker
+// apply (tracker-utils.mjs reportUrlToken), so Check 2 cannot disagree with
+// them about which rows are the same posting. A missing or unreadable report
+// yields no URL, and no URL is not evidence: the pair still warns.
+const REPORTS_ROOT = resolveWorkspaceRoot(APPS_FILE);
+const reportUrlCache = new Map();
+function postingUrlWithReportFallback(entry) {
+  if (!isUnsetUrlCell(entry.url)) return postingUrlOf(entry);
+  if (!reportUrlCache.has(entry.report)) {
+    let url = '';
+    try {
+      url = reportUrlToken(containedReportFile(entry.report, REPORTS_ROOT));
+    } catch {
+      // Unreadable report: no URL is known, so the pair still warns.
+    }
+    reportUrlCache.set(entry.report, url);
+  }
+  return reportUrlCache.get(entry.report);
+}
 function reqsProveDistinct(a, b) {
   const ra = extractReqNumber(a.notes || '');
   const rb = extractReqNumber(b.notes || '');
   return Boolean(ra && rb && ra !== rb);
 }
 function urlsProveDistinct(a, b) {
-  const ua = postingUrlOf(a);
-  const ub = postingUrlOf(b);
+  const ua = postingUrlWithReportFallback(a);
+  const ub = postingUrlWithReportFallback(b);
   if (!normalizeUrl(ua) || !normalizeUrl(ub)) return false;
   if (isAggregatorUrl(ua) || isAggregatorUrl(ub)) {
     const ia = aggregatorPostingId(ua);
@@ -820,7 +841,10 @@ async function checkPortalsCoverage() {
           : `All ${enabled} enabled portals.yml entries resolve to a provider`);
       }
     } catch (err) {
-      warn(`Portal coverage check could not run: ${err.message}`,
+      // A check that could not run is a failed check, as for the sync check
+      // below: warn() leaves the exit code at 0, so a portals.yml that no longer
+      // parses read as a pass, and its unknown-provider errors went unreported.
+      error(`Portal coverage check could not run — portals.yml was NOT checked: ${err.message}`,
            "check portals.yml parses as YAML and run node audit-portals.mjs for the underlying error");
     }
   }
