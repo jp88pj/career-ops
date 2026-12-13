@@ -89,7 +89,6 @@ export const STATUS_ALIAS = {
   iptal_edildi: "DISCARDED",
   "ıptal edildi": "DISCARDED",
   "ıptal_edildi": "DISCARDED",
-  lapsed: "DISCARDED",
   "已放弃": "DISCARDED",
   "放弃": "DISCARDED",
   "已关闭": "DISCARDED",
@@ -98,6 +97,20 @@ export const STATUS_ALIAS = {
   "已關閉": "DISCARDED",
   duplicado: "DISCARDED", // web-only: not in states.yml
   repost: "DISCARDED", // web-only: not in states.yml
+  // Lapsed — states.yml `lapsed` (local state, modes/_custom.md -> "Lapsed vs
+  // Rejected"). `lapsed` was REMOVED from Discarded's aliases in states.yml so
+  // this state owns the word; folding it back to DISCARDED is what made a Lapsed
+  // row unsettable and uncountable in the dashboard (#2249), and it disagreed
+  // with stats.mjs and the Go dashboard, which keep Lapsed as its own stage.
+  lapsed: "LAPSED",
+  caducado: "LAPSED",
+  caducada: "LAPSED",
+  expired: "LAPSED",
+  closed: "LAPSED",
+  silente: "LAPSED",
+  unanswered: "LAPSED",
+  sessiz: "LAPSED",
+  "zaman asimina ugradi": "LAPSED",
   // SKIP — states.yml `skip`
   no_aplicar: "SKIP",
   "no aplicar": "SKIP",

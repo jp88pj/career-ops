@@ -24,11 +24,13 @@ export const NODE_DEFS = [
   { id: "speculative", label: "Speculative pitch", rank: 1, tone: "info" },
   { id: "other", label: "Other status", rank: 1, tone: "muted" },
   { id: "discardedEarly", label: "Discarded (no application recorded)", rank: 1, tone: "muted" },
+  { id: "lapsedEarly", label: "Lapsed (no application recorded)", rank: 1, tone: "muted" },
   { id: "submitted", label: "Submitted", rank: 1, tone: "info" },
   { id: "waiting", label: "Waiting", rank: 2, tone: "warn" },
   { id: "engaged", label: "Company engaged", rank: 2, tone: "info" },
   { id: "rejectedApply", label: "Rejected (no interview)", rank: 2, tone: "danger" },
   { id: "discarded", label: "Discarded", rank: 2, tone: "muted" },
+  { id: "lapsed", label: "Lapsed", rank: 2, tone: "muted" },
   { id: "screening", label: "Screening", rank: 3, tone: "info" },
   { id: "assessment", label: "Assessment", rank: 3, tone: "info" },
   { id: "interview", label: "Interview", rank: 3, tone: "success" },
@@ -36,6 +38,7 @@ export const NODE_DEFS = [
   { id: "hired", label: "Hired", rank: 3, tone: "success" },
   { id: "rejectedInterview", label: "Rejected after interview", rank: 3, tone: "danger" },
   { id: "discardedInterview", label: "Discarded after interview", rank: 3, tone: "muted" },
+  { id: "lapsedInterview", label: "Lapsed after interview", rank: 3, tone: "muted" },
 ];
 
 const ADVANCED = new Set(["INTERVIEW", "OFFER", "HIRED"]);
@@ -52,6 +55,7 @@ const LEAVES = [
   "speculative",
   "other",
   "discardedEarly",
+  "lapsedEarly",
   "waiting",
   "screening",
   "assessment",
@@ -61,7 +65,9 @@ const LEAVES = [
   "rejectedApply",
   "rejectedInterview",
   "discarded",
+  "lapsed",
   "discardedInterview",
+  "lapsedInterview",
 ];
 
 /**
@@ -160,6 +166,16 @@ export function classifyLeaf(app, log) {
     if (reachedInterview) return "discardedInterview";
     return logReachedSubmitted(num, log) ? "discarded" : "discardedEarly";
   }
+  // Lapsed (states.yml: window elapsed with no employer response, no follow-up
+  // sent) is not by itself a proven submission either, so it leaves from
+  // Tracked unless the log shows one was sent — the same rule Discarded
+  // follows. A leaf of its own is required: without one a Lapsed row sits on
+  // the LAPSED tab while the sankey calls it "other", the exact disagreement
+  // the tab strip's comment exists to prevent.
+  if (status === "LAPSED") {
+    if (reachedInterview) return "lapsedInterview";
+    return logReachedSubmitted(num, log) ? "lapsed" : "lapsedEarly";
+  }
   return "other";
 }
 
@@ -184,8 +200,9 @@ export function buildPipelineSankey(apps, log = []) {
     counts.offer +
     counts.hired +
     counts.rejectedInterview +
-    counts.discardedInterview;
-  const submitted = counts.waiting + engaged + counts.rejectedApply + counts.discarded;
+    counts.discardedInterview +
+    counts.lapsedInterview;
+  const submitted = counts.waiting + engaged + counts.rejectedApply + counts.discarded + counts.lapsed;
   const values = {
     tracked: rows.length,
     skip: counts.skip,
@@ -193,11 +210,13 @@ export function buildPipelineSankey(apps, log = []) {
     speculative: counts.speculative,
     other: counts.other,
     discardedEarly: counts.discardedEarly,
+    lapsedEarly: counts.lapsedEarly,
     submitted,
     waiting: counts.waiting,
     engaged,
     rejectedApply: counts.rejectedApply,
     discarded: counts.discarded,
+    lapsed: counts.lapsed,
     screening: counts.screening,
     assessment: counts.assessment,
     interview: counts.interview,
@@ -205,6 +224,7 @@ export function buildPipelineSankey(apps, log = []) {
     hired: counts.hired,
     rejectedInterview: counts.rejectedInterview,
     discardedInterview: counts.discardedInterview,
+    lapsedInterview: counts.lapsedInterview,
   };
 
   const nodes = NODE_DEFS.map((def) => ({ ...def, value: values[def.id] ?? 0 })).filter((n) => n.value > 0);
@@ -215,11 +235,13 @@ export function buildPipelineSankey(apps, log = []) {
     { source: "tracked", target: "speculative", value: values.speculative },
     { source: "tracked", target: "other", value: values.other },
     { source: "tracked", target: "discardedEarly", value: values.discardedEarly },
+    { source: "tracked", target: "lapsedEarly", value: values.lapsedEarly },
     { source: "tracked", target: "submitted", value: values.submitted },
     { source: "submitted", target: "waiting", value: values.waiting },
     { source: "submitted", target: "engaged", value: values.engaged },
     { source: "submitted", target: "rejectedApply", value: values.rejectedApply },
     { source: "submitted", target: "discarded", value: values.discarded },
+    { source: "submitted", target: "lapsed", value: values.lapsed },
     { source: "engaged", target: "screening", value: values.screening },
     { source: "engaged", target: "assessment", value: values.assessment },
     { source: "engaged", target: "interview", value: values.interview },
@@ -227,6 +249,7 @@ export function buildPipelineSankey(apps, log = []) {
     { source: "engaged", target: "hired", value: values.hired },
     { source: "engaged", target: "rejectedInterview", value: values.rejectedInterview },
     { source: "engaged", target: "discardedInterview", value: values.discardedInterview },
+    { source: "engaged", target: "lapsedInterview", value: values.lapsedInterview },
   ];
   const live = new Set(nodes.map((n) => n.id));
   const links = rawLinks.filter((l) => l.value > 0 && live.has(l.source) && live.has(l.target));
