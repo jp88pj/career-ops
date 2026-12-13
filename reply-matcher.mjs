@@ -752,60 +752,20 @@ export function classifyReply(cand) {
     'offer letter', 'employment agreement', 'job offer', 'congratulations on the offer', 'compensation details', 'pleased to offer'
   ];
 
-  // 3. Rejected keywords (local addition; re-apply after every system update,
-  // see modes/_custom.md > "Local Patches to System-Layer Files").
-  //
-  // WHY THESE WERE ADDED. A real Ashby rejection (#86) reading "we have decided
-  // not to move forward with your application" matched ZERO keywords and typed
-  // as Unknown instead of Rejected. Matching is plain substring, so inflected
-  // forms are required separately -- 'pursue' does not match 'pursuing'. Bare
-  // 'other candidates' and bare 'not selected' are deliberately absent: both
-  // also occur in scheduling and keep-in-touch mail.
-  //
-  // NO TIERING, and that is a decision, not an omission. An earlier version of
-  // this patch split the list into decisive and weak tiers, demoting
-  // 'unfortunately', 'unable to offer' and 很遗憾 so they could never type a
-  // reply Rejected alone. That contradicts three upstream regression tests,
-  // each a deliberate upstream fix:
-  //   - "rejection fixtures" asserts 很遗漏 rejects
-  //   - "rejection wins over offer substring" asserts 'unable to offer' rejects
-  //   - the same test asserts "we will not be sending you an offer letter"
-  //     rejects -- which matches NO keyword except 'unfortunately'
-  // And the tiering was never in the shipped code: at v1.36.0 this file had a
-  // single flat list, so the "patch" existed only in _custom.md and in an
-  // invariant that was failing because of it. A flat list plus the phrases
-  // below delivers the #86 fix and breaks nothing.
+  // 3. Rejected keywords
   const rejectionKeywords = [
     '很遗憾', '暂不匹配', '不合适', '未能进入下一轮', '感谢您的时间', '未通过', '不再考虑', '决定不推进',
-    'unfortunately', 'not a match', 'not matching', 'decided not to proceed', 'will not be moving forward',
-    'position has been filled', 'role has been closed', 'unable to offer',
-    // --- added locally, 2026-09-27, for the #86 gap ---
-    'decided not to move forward',
-    'not to move forward with your application',
-    'not be moving forward',
-    'unable to move forward',
-    'will not be proceeding',
-    'decided to move forward with other',
-    'moving forward with other candidates',
-    'pursue other candidates',
-    'pursuing other candidates',
-    'another candidate',
-    'other applicants',
-    'were not selected',
-    'was not selected',
-    'not selected for this',
-    // --- added 2026-10-18, from phrases data/reply-candidates.json proved missing ---
-    // Four real captured rejections typed Unknown until these were added. Each is
-    // quoted from an actual email in the inbox, not inferred.
-    'chosen to proceed with other',   // Verse Medical, Cohere Health
-    'elected to pursue other',        // Pfizer
-    'unable to move you forward',     // DREAM
-    'filled our',                      // Junction ("We've filled our ... role")
-    'has now been filled',             // Brilla
-    // Talkspace: a real decision, but worded "qualifications did not match our
-    // needs" -- 'not a match' does not match it. Added bare 'did not match our
-    // needs' only; the longer '...for this position' variant is a substring of
-    // this and would be dead weight.
+    'unfortunately', 'not a match', 'not matching', 'decided not to proceed', 'will not be moving forward', 'position has been filled', 'role has been closed', 'unable to offer',
+    // LOCAL PATCH (2026-09-27): #86 gap — English ATS rejection phrases matched by no existing keyword
+    'decided not to move forward', 'not to move forward with your application',
+    'not be moving forward', 'unable to move forward', 'will not be proceeding',
+    'decided to move forward with other', 'moving forward with other candidates',
+    'pursue other candidates', 'pursuing other candidates', 'another candidate',
+    'other applicants', 'were not selected', 'was not selected', 'not selected for this',
+    // LOCAL PATCH (2026-10-18): four real captured emails that still typed Unknown
+    'chosen to proceed with other', 'elected to pursue other',
+    'unable to move you forward', 'filled our', 'has now been filled',
+    // LOCAL PATCH (2026-10-19): Talkspace "did not match our needs"
     'did not match our needs'
   ];
 
@@ -813,12 +773,7 @@ export function classifyReply(cand) {
   const autoKeywords = [
     '自动回复', '收到您的申请', '申请已收到', '投递成功', '确认收到',
     'thank you for applying', 'application received', 'received your application', 'auto-confirmation', 'confirmation of application', 'automatic reply',
-    // Acknowledgment boilerplate for portals that don't use the phrases above.
-    // Subject-line-only constructions: an interview invite never reads like these.
-    'has been successfully submitted', 'application submission confirmation',
-    // Junction: "Thank you SO MUCH for applying" -- the two adverbs break the
-    // substring match above. Narrow on purpose: bare 'for applying' would also
-    // swallow "thank you for applying and we would love to interview you".
+    // LOCAL PATCH (2026-10-18): Junction's "Thank you SO MUCH for applying"
     'so much for applying'
   ];
 
@@ -826,10 +781,7 @@ export function classifyReply(cand) {
   const actionKeywords = [
     '补充信息', '提供信息', '完成测评', '在线测评', '笔试题', '做个测试', '截止日期前', '截止时间',
     'complete a form', 'provide information', 'finish an assessment', 'coding challenge', 'online test', 'respond by a deadline', 'pick a time', 'schedule a time', 'book a time',
-    // Phrase-bound on purpose: a bare 'assessment' here matches the role TITLES
-    // of auto-acknowledgements ("32807-Assessment Specialist (Institutional
-    // Research Specialist)...") and pushes spurious Applied -> Responded flips.
-    'complete assessment', 'complete the assessment', 'complete an assessment', 'skills assessment', 'online assessment', 'assessment link', 'assessment invitation', 'coding test', 'deadline', 'fill out', 'complete the form', 'provide details', 'submit info'
+    'complete assessment', 'take a test', 'assessment', 'coding test', 'deadline', 'fill out', 'complete the form', 'provide details', 'submit info'
   ];
 
   // 6. Interview keywords
@@ -961,3 +913,4 @@ export function classifyReply(cand) {
     suggestedTrackerUpdate: 'Needs Review'
   };
 }
+
